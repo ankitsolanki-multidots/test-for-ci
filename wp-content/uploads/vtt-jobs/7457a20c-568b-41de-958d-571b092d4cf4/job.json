@@ -1,0 +1,21 @@
+{
+  "id": "7457a20c-568b-41de-958d-571b092d4cf4",
+  "status": "done",
+  "model": "tiny",
+  "language": "en",
+  "original_name": "hello.mp4",
+  "source": "source.mp4",
+  "created_at": "2026-08-24T12:08:07+00:00",
+  "message": "Transcription ready",
+  "text": "Hello, this is a local whisper test.",
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 2.0,
+      "text": "Hello, this is a local whisper test."
+    }
+  ],
+  "error": "",
+  "detected_language": "en",
+  "finished_at": "2026-08-24T12:08:21.038644+00:00"
+}
