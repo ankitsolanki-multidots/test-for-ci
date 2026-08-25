@@ -1,0 +1,160 @@
+name: PR manual workflow helper
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  comment-instructions:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post workflow links and slash commands
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- manual-workflows -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const phpUrl = `https://github.com/${owner}/${repo}/actions/workflows/php.yml`;
+            const ciUrl = `https://github.com/${owner}/${repo}/actions/workflows/blank.yml`;
+
+            const body = `${marker}
+            ## Manual workflows
+
+            These workflows do **not** start automatically. Use a slash command on this pull request, or open the Actions page and click **Run workflow**.
+
+            | Workflow | Slash command | Actions page |
+            | --- | --- | --- |
+            | PHP Composer | \`/run php\` | [Open PHP Composer](${phpUrl}) |
+            | CI | \`/run ci\` | [Open CI](${ciUrl}) |
+
+            Comment \`/run php\` or \`/run ci\` below to start that workflow on this PR branch.
+            `.replace(/^            /gm, '');
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+            });
+            const existing = comments.find((comment) => comment.body && comment.body.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body,
+              });
+            }
+
+  resolve-command:
+    if: >
+      github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      (
+        contains(github.event.comment.body, '/run php') ||
+        contains(github.event.comment.body, '/run ci')
+      )
+    runs-on: ubuntu-latest
+    outputs:
+      run_php: ${{ steps.parse.outputs.run_php }}
+      run_ci: ${{ steps.parse.outputs.run_ci }}
+      sha: ${{ steps.parse.outputs.sha }}
+      branch: ${{ steps.parse.outputs.branch }}
+    steps:
+      - name: Parse slash command and resolve PR ref
+        id: parse
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = context.payload.comment.body || '';
+            const runPhp = /(?:^|\s)\/(?:run\s+)?php\b/i.test(body);
+            const runCi = /(?:^|\s)\/(?:run\s+)?ci\b/i.test(body);
+
+            core.setOutput('run_php', runPhp ? 'true' : 'false');
+            core.setOutput('run_ci', runCi ? 'true' : 'false');
+
+            if (!runPhp && !runCi) {
+              core.setOutput('sha', '');
+              core.setOutput('branch', '');
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const pull_number = context.issue.number;
+            const actor = context.actor;
+
+            const [prResponse, permissionResponse] = await Promise.all([
+              github.rest.pulls.get({ owner, repo, pull_number }),
+              github.rest.repos.getCollaboratorPermissionLevel({
+                owner,
+                repo,
+                username: actor,
+              }).catch(() => ({ data: { permission: 'none' } })),
+            ]);
+
+            const pr = prResponse.data;
+            const permission = permissionResponse.data.permission;
+            const allowed = ['admin', 'write', 'maintain'].includes(permission) || pr.user.login === actor;
+
+            if (!allowed) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pull_number,
+                body: `@${actor} only the pull request author or someone with write access can start these workflows.`,
+              });
+              core.setFailed('Commenter is not allowed to start workflows.');
+              return;
+            }
+
+            core.setOutput('sha', pr.head.sha);
+            core.setOutput('branch', pr.head.ref);
+
+            await github.rest.reactions.createForIssueComment({
+              owner,
+              repo,
+              comment_id: context.payload.comment.id,
+              content: 'rocket',
+            });
+
+            const started = [
+              runPhp ? '**PHP Composer** (`/run php`)' : null,
+              runCi ? '**CI** (`/run ci`)' : null,
+            ].filter(Boolean).join(' and ');
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: pull_number,
+              body: `@${actor} started ${started} on \`${pr.head.ref}\` (\`${pr.head.sha.slice(0, 7)}\`).`,
+            });
+
+  run-php:
+    needs: resolve-command
+    if: needs.resolve-command.outputs.run_php == 'true'
+    uses: ./.github/workflows/php.yml
+    with:
+      checkout_ref: ${{ needs.resolve-command.outputs.sha }}
+
+  run-ci:
+    needs: resolve-command
+    if: needs.resolve-command.outputs.run_ci == 'true'
+    uses: ./.github/workflows/blank.yml
+    with:
+      checkout_ref: ${{ needs.resolve-command.outputs.sha }}
