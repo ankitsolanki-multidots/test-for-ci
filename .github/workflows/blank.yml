@@ -5,18 +5,6 @@ name: CI
 # Controls when the workflow will run
 on:
   workflow_dispatch:
-    inputs:
-      checkout_ref:
-        description: Optional commit SHA or branch. Leave empty to use the selected branch.
-        required: false
-        type: string
-  workflow_call:
-    inputs:
-      checkout_ref:
-        description: Git ref or SHA to check out
-        type: string
-        required: false
-        default: ''
 
 # A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
@@ -29,8 +17,6 @@ jobs:
     steps:
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.checkout_ref || github.sha }}
 
       # Runs a single command using the runners shell
       - name: Run a one-line script
